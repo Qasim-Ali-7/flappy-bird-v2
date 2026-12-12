@@ -39,6 +39,8 @@ const pauseBtn = { x: boardWidth - 76,  y: 12, width: 64, height: 28 };
 let velocityY = 0;
 let gameOver = false;
 let isPaused = false;
+let resumeCountdownMs = 0;
+const resumeCountdownDurationMs = 1800; // 3-2-1 countdown (600ms per step)
 let gameOverTimestamp = 0;
 const restartCooldownMs = 600;  // Tuned restart delay
 
@@ -126,8 +128,14 @@ function toggleMute() {
 
 function togglePause() {
     if (gameOver) return;
-    isPaused = !isPaused;
-    // Reset lastFrameTime on resume so dt does not jump
+
+    if (!isPaused) {
+        isPaused = true;
+        resumeCountdownMs = 0;
+    } else {
+        isPaused = false;
+        resumeCountdownMs = resumeCountdownDurationMs;
+    }
     lastFrameTime = performance.now();
 }
 
@@ -176,19 +184,75 @@ function drawHudButtons() {
     context.restore();
 }
 
+function drawSceneObjects() {
+    // Draw bird in current position
+    if (birdImg.complete) {
+        context.drawImage(birdImg, bird.x, bird.y, bird.width, bird.height);
+    }
+
+    // Draw pipes in current position
+    for (let i = 0; i < pipeArray.length; i++) {
+        const pipe = pipeArray[i];
+        if (pipe.img.complete) {
+            context.drawImage(pipe.img, pipe.x, pipe.y, pipe.width, pipe.height);
+        }
+    }
+
+    // Live score with pop animation + outline
+    context.save();
+    context.translate(28, 46);
+    context.scale(scorePopScale, scorePopScale);
+    context.textAlign = "left";
+    context.font = "bold 36px monospace";
+    context.lineWidth = 5;
+    context.strokeStyle = "rgba(0, 0, 0, 0.75)";
+    context.fillStyle = "#ffffff";
+    const scoreText = String(displayedScore);
+    context.strokeText(scoreText, 0, 0);
+    context.fillText(scoreText, 0, 0);
+    context.restore();
+}
+
 function drawPauseOverlay() {
     context.save();
-    context.fillStyle = "rgba(0, 0, 0, 0.55)";
+    // Light translucent tint so bird and pipes remain clearly visible
+    context.fillStyle = "rgba(0, 0, 0, 0.32)";
     context.fillRect(0, 0, board.width, board.height);
 
     context.textAlign = "center";
+    context.lineWidth = 5;
+    context.strokeStyle = "rgba(0, 0, 0, 0.8)";
     context.fillStyle = "#ffffff";
     context.font = "bold 36px monospace";
-    context.fillText("PAUSED", board.width / 2, 260);
+    context.strokeText("PAUSED", board.width / 2, 240);
+    context.fillText("PAUSED", board.width / 2, 240);
 
-    context.font = "16px monospace";
-    context.fillStyle = "#dddddd";
-    context.fillText("Tap PAUSE or press P to resume", board.width / 2, 305);
+    context.font = "bold 15px monospace";
+    context.strokeText("Tap RESUME or press P", board.width / 2, 280);
+    context.fillText("Tap RESUME or press P", board.width / 2, 280);
+    context.restore();
+}
+
+function drawCountdownOverlay() {
+    const step = Math.ceil(resumeCountdownMs / (resumeCountdownDurationMs / 3));
+    const label = String(Math.max(1, step));
+
+    context.save();
+    context.fillStyle = "rgba(0, 0, 0, 0.2)";
+    context.fillRect(0, 0, board.width, board.height);
+
+    context.textAlign = "center";
+    context.lineWidth = 6;
+    context.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    context.fillStyle = "#ffeb3b";
+    context.font = "bold 64px monospace";
+    context.strokeText(label, board.width / 2, board.height / 2);
+    context.fillText(label, board.width / 2, board.height / 2);
+
+    context.font = "bold 15px monospace";
+    context.fillStyle = "#ffffff";
+    context.strokeText("GET READY", board.width / 2, board.height / 2 + 42);
+    context.fillText("GET READY", board.width / 2, board.height / 2 + 42);
     context.restore();
 }
 
@@ -200,20 +264,7 @@ function update(timestamp) {
     }
     const rawDt = (timestamp - lastFrameTime) / 1000;
     lastFrameTime = timestamp;
-
-    if (isPaused && !gameOver) {
-        drawPauseOverlay();
-        drawHudButtons();
-        return;
-    }
-
     const dt = Math.min(rawDt, 0.05);
-
-    // Decay screen shake & score pop
-    if (shakeTimerMs > 0) {
-        shakeTimerMs = Math.max(0, shakeTimerMs - dt * 1000);
-    }
-    scorePopScale += (1 - scorePopScale) * Math.min(1, dt * 14);
 
     if (gameOver) {
         drawGameOverScreen();
@@ -221,7 +272,32 @@ function update(timestamp) {
         return;
     }
 
-    // Spawn pipes using active elapsed time (freezes cleanly on pause)
+    // If paused, render frozen scene + translucent overlay so bird stays visible
+    if (isPaused) {
+        context.clearRect(0, 0, board.width, board.height);
+        drawSceneObjects();
+        drawPauseOverlay();
+        drawHudButtons();
+        return;
+    }
+
+    // If resuming, hold physics for 3-2-1 countdown so player is ready
+    if (resumeCountdownMs > 0) {
+        resumeCountdownMs = Math.max(0, resumeCountdownMs - dt * 1000);
+        context.clearRect(0, 0, board.width, board.height);
+        drawSceneObjects();
+        drawCountdownOverlay();
+        drawHudButtons();
+        return;
+    }
+
+    // Decay screen shake & score pop
+    if (shakeTimerMs > 0) {
+        shakeTimerMs = Math.max(0, shakeTimerMs - dt * 1000);
+    }
+    scorePopScale += (1 - scorePopScale) * Math.min(1, dt * 14);
+
+    // Spawn pipes using active elapsed time (freezes cleanly on pause & countdown)
     pipeSpawnTimerMs += dt * 1000;
     if (pipeSpawnTimerMs >= pipeSpawnIntervalMs) {
         pipeSpawnTimerMs -= pipeSpawnIntervalMs;
@@ -242,24 +318,16 @@ function update(timestamp) {
     velocityY += gravityPerSec * dt;
     bird.y = Math.max(bird.y + velocityY * dt, 0);
 
-    if (birdImg.complete) {
-        context.drawImage(birdImg, bird.x, bird.y, bird.width, bird.height);
-    }
-
     // Ground collision
     if (bird.y + bird.height >= board.height) {
         bird.y = board.height - bird.height;
         triggerGameOver();
     }
 
-    // Move and render pipes
+    // Move pipes and check score/collisions
     for (let i = 0; i < pipeArray.length; i++) {
         const pipe = pipeArray[i];
         pipe.x += pipeSpeedPerSec * dt;
-
-        if (pipe.img.complete) {
-            context.drawImage(pipe.img, pipe.x, pipe.y, pipe.width, pipe.height);
-        }
 
         // Increment score once per pipe pair (0.5 per pipe = 1 per pair)
         if (!pipe.passed && bird.x > pipe.x + pipe.width) {
@@ -284,20 +352,7 @@ function update(timestamp) {
         pipeArray.shift();
     }
 
-    // Live score with pop animation + outline
-    context.save();
-    context.translate(28, 46);
-    context.scale(scorePopScale, scorePopScale);
-    context.textAlign = "left";
-    context.font = "bold 36px monospace";
-    context.lineWidth = 5;
-    context.strokeStyle = "rgba(0, 0, 0, 0.75)";
-    context.fillStyle = "#ffffff";
-    const scoreText = String(displayedScore);
-    context.strokeText(scoreText, 0, 0);
-    context.fillText(scoreText, 0, 0);
-    context.restore();
-
+    drawSceneObjects();
     context.restore();
 
     // Always draw interactive buttons on top
@@ -308,6 +363,7 @@ function triggerGameOver() {
     if (gameOver) return;
     gameOver = true;
     isPaused = false;
+    resumeCountdownMs = 0;
     gameOverTimestamp = performance.now();
     shakeTimerMs = 160;
     playHitSound();
@@ -315,7 +371,7 @@ function triggerGameOver() {
 }
 
 function placePipes() {
-    if (gameOver || isPaused) return;
+    if (gameOver || isPaused || resumeCountdownMs > 0) return;
 
     const randomPipeY = -pipeHeight / 4 - Math.random() * (pipeHeight / 2);
     const openingSpace = board.height / 4;
@@ -368,7 +424,7 @@ function handlePointerInput(e) {
         return;
     }
 
-    if (isPaused) {
+    if (isPaused || resumeCountdownMs > 0) {
         return;
     }
 
@@ -390,7 +446,7 @@ function handleInput(e) {
         return;
     }
 
-    if (isPaused) {
+    if (isPaused || resumeCountdownMs > 0) {
         return;
     }
 
@@ -412,6 +468,7 @@ function moveBird() {
         scorePopScale = 1;
         velocityY = 0;
         isPaused = false;
+        resumeCountdownMs = 0;
         gameOver = false;
         lastFrameTime = performance.now();
         return;
