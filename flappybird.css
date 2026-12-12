@@ -1,0 +1,21 @@
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden; /* Scrollbars band rakhega */
+    background-color: #333;
+    display: flex;
+    justify-content: center;
+    align-content: center;
+    align-items: center;
+    font-family: monospace;
+}
+
+#board {
+    background-image: url("./flappybirdbg.png");
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+    border-radius: 8px;
+    touch-action: manipulation; /* Mobile screen zoom/drag roke ga */
+    user-select: none; /* Mobile par tap highlight roke ga */
+}
